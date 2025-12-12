@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 
 // Define types for our file objects
 interface FileObject {
+  id: string;
   file: File;
   preview: string;
   name: string;
@@ -38,12 +39,33 @@ const ImageCompressor: React.FC = () => {
   const [showSettings, setShowSettings] = useState<boolean>(true);
   const [autoCompress, setAutoCompress] = useState<boolean>(true);
 
+  // Refs to track current state for cleanup
+  const filesRef = React.useRef(files);
+  const compressedFilesRef = React.useRef(compressedFiles);
+
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+
+  useEffect(() => {
+    compressedFilesRef.current = compressedFiles;
+  }, [compressedFiles]);
+
+  // Cleanup effect for object URLs on unmount
+  useEffect(() => {
+    return () => {
+      filesRef.current.forEach(file => URL.revokeObjectURL(file.preview));
+      compressedFilesRef.current.forEach(file => URL.revokeObjectURL(file.compressedPreview));
+    };
+  }, []);
+
   const onDrop = useCallback((acceptedFiles: File[]) => {
     const imageFiles = acceptedFiles.filter(file => 
       file.type.startsWith('image/')
     );
     
     const newFiles: FileObject[] = imageFiles.map(file => ({
+      id: crypto.randomUUID(),
       file,
       preview: URL.createObjectURL(file),
       name: file.name,
@@ -78,8 +100,8 @@ const ImageCompressor: React.FC = () => {
           }
           
           const quality = compressionLevel / 100;
-          const maxWidth = 1200;
-          const maxHeight = 1200;
+          const maxWidth = 2560;
+          const maxHeight = 2560;
           
           let width = img.width;
           let height = img.height;
@@ -93,15 +115,19 @@ const ImageCompressor: React.FC = () => {
           canvas.width = width;
           canvas.height = height;
           
+          ctx.clearRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
           
+          // Determine output type. Prefer original type if supported, or fall back to jpeg.
+          const outputType = file.type === 'image/png' || file.type === 'image/webp' ? file.type : 'image/jpeg';
+
           canvas.toBlob((blob) => {
             if (!blob) {
               throw new Error('Failed to create blob from canvas');
             }
             
             const compressedFile = new File([blob], file.name, {
-              type: 'image/jpeg',
+              type: outputType,
               lastModified: Date.now()
             });
             
@@ -111,7 +137,7 @@ const ImageCompressor: React.FC = () => {
               size: compressedFile.size,
               compressionRatio: Math.round((1 - compressedFile.size / file.size) * 100)
             });
-          }, 'image/jpeg', quality);
+          }, outputType, quality);
         };
         
         if (event.target?.result) {
@@ -168,17 +194,21 @@ const ImageCompressor: React.FC = () => {
 
   const removeFile = (index: number): void => {
     const newFiles = [...files];
-    newFiles.splice(index, 1);
+    const removedFile = newFiles.splice(index, 1)[0];
+    URL.revokeObjectURL(removedFile.preview);
     setFiles(newFiles);
     
     if (compressedFiles[index]) {
       const newCompressed = [...compressedFiles];
-      newCompressed.splice(index, 1);
+      const removedCompressed = newCompressed.splice(index, 1)[0];
+      URL.revokeObjectURL(removedCompressed.compressedPreview);
       setCompressedFiles(newCompressed);
     }
   };
 
   const removeAllFiles = (): void => {
+    files.forEach(f => URL.revokeObjectURL(f.preview));
+    compressedFiles.forEach(f => URL.revokeObjectURL(f.compressedPreview));
     setFiles([]);
     setCompressedFiles([]);
   };
@@ -262,7 +292,7 @@ const ImageCompressor: React.FC = () => {
                 <div className="space-y-3 max-h-80 overflow-y-auto pr-2">
                   {files.map((file, index) => (
                     <div 
-                      key={`${file.name}-${index}`}
+                      key={file.id}
                       className="flex items-center justify-between bg-gray-50 p-3 rounded-lg"
                     >
                       <div className="flex items-center space-x-3">
@@ -328,7 +358,7 @@ const ImageCompressor: React.FC = () => {
                         min={10} 
                         max={90} 
                         step={5}
-                        onValueChange={(value) => setCompressionLevel(value[0])}
+                        onValueChange={(value: number[]) => setCompressionLevel(value[0])}
                         className="py-4"
                       />
                       <div className="flex text-xs justify-between text-gray-500">
